@@ -7,15 +7,15 @@
 
 #define PIPE_NAME L"\\\\.\\pipe\\Aurora\\server" 
 
-HANDLE hPipe;
+HANDLE hPipe = INVALID_HANDLE_VALUE;
 static bool isInitialized = false;
 
 static LFX_COLOR current_bg = { (char)0, (char)0, (char)0, (char)0 };
 static int action_timing = 200;
 
-static std::string program_name;
+static std::string program_name = "unknown.exe";
 static std::string device_name = "Aurora";
-static int device_lights_num = 1; //DEVICE_LIGHTS_NUM;
+static unsigned int device_lights_num = 1; //DEVICE_LIGHTS_NUM;
 static std::string device_lights_name = "Northern Light";
 //static PLFX_COLOR device_lights[DEVICE_LIGHTS_NUM];
 static bool isUpdated;
@@ -37,7 +37,7 @@ BOOL APIENTRY DllMain(HMODULE hModule,
 	return TRUE;
 }
 
-bool WriteToPipe(const std::string command_cargo)
+static bool WriteToPipe(const std::string command_cargo)
 {
 	if (!isInitialized)
 		return false;
@@ -58,7 +58,7 @@ bool WriteToPipe(const std::string command_cargo)
 		hPipe = CreateFile(
 			PIPE_NAME,   // pipe name 
 			GENERIC_WRITE,  // write access 
-			0,              // no sharing 
+			FILE_SHARE_READ | FILE_SHARE_WRITE,              // sharing 
 			NULL,           // default security attributes
 			OPEN_EXISTING,  // opens existing pipe 
 			0,              // default attributes 
@@ -73,7 +73,7 @@ bool WriteToPipe(const std::string command_cargo)
 	DWORD cbBytes;
 
 	const char* c_contents = contents.c_str();
-	int c_cotents_len = strlen(c_contents);
+	size_t c_cotents_len = strlen(c_contents);
 
 	BOOL bResult = WriteFile(
 		hPipe,                // handle to pipe 
@@ -108,11 +108,11 @@ extern "C" {
 		{
 			//Get Application name
 			CHAR pBuf[MAX_PATH];
-			int bytes = GetModuleFileNameA(NULL, pBuf, MAX_PATH);
+			int size = GetModuleFileNameA(NULL, pBuf, MAX_PATH);
 			std::string filepath = pBuf;
-
+			
 			int fn_beginning = 0;
-			for (int chr_pos = strlen(pBuf) - 1; chr_pos > -1; chr_pos--)
+			for (int chr_pos = size - 1; chr_pos > -1; chr_pos--)
 			{
 				if (pBuf[chr_pos] == '\\')
 				{
@@ -120,14 +120,14 @@ extern "C" {
 					break;
 				}
 			}
-
+			
 			program_name = filepath.substr(fn_beginning);
 
 			//Connect to the server pipe using CreateFile()
 			hPipe = CreateFile(
 				PIPE_NAME,   // pipe name 
 				GENERIC_WRITE,  // write access 
-				0,              // no sharing 
+				FILE_SHARE_READ | FILE_SHARE_WRITE,              // sharing 
 				NULL,           // default security attributes
 				OPEN_EXISTING,  // opens existing pipe 
 				0,              // default attributes 
@@ -177,17 +177,14 @@ extern "C" {
 	{
 		if (isInitialized && isUpdated)
 		{
-			unsigned char redValue = (unsigned char)((int)(current_bg.red) * ((int)(current_bg.brightness) / 255.0f));
-			unsigned char greenValue = (unsigned char)((int)(current_bg.green) * ((int)(current_bg.brightness) / 255.0f));
-			unsigned char blueValue = (unsigned char)((int)(current_bg.blue) * ((int)(current_bg.brightness) / 255.0f));
-
 			std::string contents = "";
 
 			contents += "\"command\": \"LFX_Update\",";
 			contents += "\"command_data\": {";
-			contents += "\"red_start\": " + std::to_string((int)redValue) + ',';
-			contents += "\"green_start\": " + std::to_string((int)greenValue) + ',';
-			contents += "\"blue_start\": " + std::to_string((int)blueValue);
+			contents += "\"red_start\": " + std::to_string((int)current_bg.red) + ',';
+			contents += "\"green_start\": " + std::to_string((int)current_bg.green) + ',';
+			contents += "\"blue_start\": " + std::to_string((int)current_bg.blue) + ',';
+			contents += "\"alpha_start\": " + std::to_string((int)current_bg.brightness);
 			contents += '}';
 
 			WriteToPipe(contents);
@@ -317,7 +314,7 @@ extern "C" {
 			if (lightIndex >= 1)
 				return LFX_ERROR_NOLIGHTS;
 
-			_LFX_POSITION newpos = { 0, (char)lightIndex , 0 };
+			_LFX_POSITION newpos = { 0, (unsigned char)lightIndex , 0 };
 
 			*lightLoc = newpos;
 		}
@@ -386,10 +383,6 @@ extern "C" {
 			lfx_color.green = (lightCol >> 8) & 0xFF;
 			lfx_color.blue = lightCol & 0xFF;
 
-			unsigned char redValue = (unsigned char)((int)(lfx_color.red) * ((int)(lfx_color.brightness) / 255.0f));
-			unsigned char greenValue = (unsigned char)((int)(lfx_color.green) * ((int)(lfx_color.brightness) / 255.0f));
-			unsigned char blueValue = (unsigned char)((int)(lfx_color.blue) * ((int)(lfx_color.brightness) / 255.0f));
-
 			std::string contents = "";
 
 			contents += "\"command\": \"LFX_Light\",";
@@ -397,9 +390,10 @@ extern "C" {
 
 			contents += "\"locationMask\": \"" + std::to_string(locationMask) + "\",";
 
-			contents += "\"red_start\": " + std::to_string((int)redValue) + ',';
-			contents += "\"green_start\": " + std::to_string((int)greenValue) + ',';
-			contents += "\"blue_start\": " + std::to_string((int)blueValue);
+			contents += "\"red_start\": " + std::to_string((int)lfx_color.red) + ',';
+			contents += "\"green_start\": " + std::to_string((int)lfx_color.green) + ',';
+			contents += "\"blue_start\": " + std::to_string((int)lfx_color.blue) + ',';
+			contents += "\"alpha_start\": " + std::to_string((int)lfx_color.brightness);
 			contents += '}';
 
 			WriteToPipe(contents);
@@ -431,18 +425,15 @@ extern "C" {
 			lfx_color_primary.green = (*primaryCol).green;
 			lfx_color_primary.blue = (*primaryCol).blue;
 
-			unsigned char redValue = (unsigned char)((int)(lfx_color_primary.red) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char greenValue = (unsigned char)((int)(lfx_color_primary.green) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char blueValue = (unsigned char)((int)(lfx_color_primary.blue) * ((int)(lfx_color_primary.brightness) / 255.0f));
-
 			std::string contents = "";
 
 			contents += "\"command\": \"LFX_SetLightActionColor\",";
 			contents += "\"command_data\": {";
 
-			contents += "\"red_start\": " + std::to_string((int)redValue) + ',';
-			contents += "\"green_start\": " + std::to_string((int)greenValue) + ',';
-			contents += "\"blue_start\": " + std::to_string((int)blueValue) + ',';
+			contents += "\"red_start\": " + std::to_string((int)lfx_color_primary.red) + ',';
+			contents += "\"green_start\": " + std::to_string((int)lfx_color_primary.green) + ',';
+			contents += "\"blue_start\": " + std::to_string((int)lfx_color_primary.blue) + ',';
+			contents += "\"alpha_start\": " + std::to_string((int)lfx_color_primary.brightness) + ',';
 			contents += "\"duration\": " + std::to_string((int)action_timing) + ',';
 
 			switch (actionType) {
@@ -488,10 +479,6 @@ extern "C" {
 			lfx_color_primary.green = (*primaryCol).green;
 			lfx_color_primary.blue = (*primaryCol).blue;
 
-			unsigned char redValue = (unsigned char)((int)(lfx_color_primary.red) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char greenValue = (unsigned char)((int)(lfx_color_primary.green) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char blueValue = (unsigned char)((int)(lfx_color_primary.blue) * ((int)(lfx_color_primary.brightness) / 255.0f));
-
 			//Secondary Color
 			LFX_COLOR lfx_color_secondary;
 			lfx_color_secondary.brightness = (*secondaryCol).brightness;
@@ -499,21 +486,19 @@ extern "C" {
 			lfx_color_secondary.green = (*secondaryCol).green;
 			lfx_color_secondary.blue = (*secondaryCol).blue;
 
-			unsigned char redValue_end = (unsigned char)((int)(lfx_color_secondary.red) * ((int)(lfx_color_secondary.brightness) / 255.0f));
-			unsigned char greenValue_end = (unsigned char)((int)(lfx_color_secondary.green) * ((int)(lfx_color_secondary.brightness) / 255.0f));
-			unsigned char blueValue_end = (unsigned char)((int)(lfx_color_secondary.blue) * ((int)(lfx_color_secondary.brightness) / 255.0f));
-
 			std::string contents = "";
 
 			contents += "\"command\": \"LFX_SetLightActionColorEx\",";
 			contents += "\"command_data\": {";
 
-			contents += "\"red_start\": " + std::to_string((int)redValue) + ',';
-			contents += "\"green_start\": " + std::to_string((int)greenValue) + ',';
-			contents += "\"blue_start\": " + std::to_string((int)blueValue) + ',';
-			contents += "\"red_end\": " + std::to_string((int)redValue_end) + ',';
-			contents += "\"green_end\": " + std::to_string((int)greenValue_end) + ',';
-			contents += "\"blue_end\": " + std::to_string((int)blueValue_end) + ',';
+			contents += "\"red_start\": " + std::to_string((int)lfx_color_primary.red) + ',';
+			contents += "\"green_start\": " + std::to_string((int)lfx_color_primary.green) + ',';
+			contents += "\"blue_start\": " + std::to_string((int)lfx_color_primary.blue) + ',';
+			contents += "\"alpha_start\": " + std::to_string((int)lfx_color_primary.brightness) + ',';
+			contents += "\"red_end\": " + std::to_string((int)lfx_color_secondary.red) + ',';
+			contents += "\"green_end\": " + std::to_string((int)lfx_color_secondary.green) + ',';
+			contents += "\"blue_end\": " + std::to_string((int)lfx_color_secondary.blue) + ',';
+			contents += "\"alpha_end\": " + std::to_string((int)lfx_color_secondary.brightness) + ',';
 			contents += "\"duration\": " + std::to_string((int)action_timing) + ',';
 
 			switch (actionType) {
@@ -553,18 +538,15 @@ extern "C" {
 			lfx_color_primary.green = (primaryCol >> 8) & 0xFF;
 			lfx_color_primary.blue = primaryCol & 0xFF;
 
-			unsigned char redValue = (unsigned char)((int)(lfx_color_primary.red) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char greenValue = (unsigned char)((int)(lfx_color_primary.green) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char blueValue = (unsigned char)((int)(lfx_color_primary.blue) * ((int)(lfx_color_primary.brightness) / 255.0f));
-
 			std::string contents = "";
 
 			contents += "\"command\": \"LFX_ActionColor\",";
 			contents += "\"command_data\": {";
 
-			contents += "\"red_start\": " + std::to_string((int)redValue) + ',';
-			contents += "\"green_start\": " + std::to_string((int)greenValue) + ',';
-			contents += "\"blue_start\": " + std::to_string((int)blueValue) + ',';
+			contents += "\"red_start\": " + std::to_string((int)lfx_color_primary.red) + ',';
+			contents += "\"green_start\": " + std::to_string((int)lfx_color_primary.green) + ',';
+			contents += "\"blue_start\": " + std::to_string((int)lfx_color_primary.blue) + ',';
+			contents += "\"alpha_start\": " + std::to_string((int)lfx_color_primary.brightness) + ',';
 			contents += "\"duration\": " + std::to_string((int)action_timing) + ',';
 
 			switch (actionType) {
@@ -604,10 +586,6 @@ extern "C" {
 			lfx_color_primary.green = (primaryCol >> 8) & 0xFF;
 			lfx_color_primary.blue = primaryCol & 0xFF;
 
-			unsigned char redValue = (unsigned char)((int)(lfx_color_primary.red) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char greenValue = (unsigned char)((int)(lfx_color_primary.green) * ((int)(lfx_color_primary.brightness) / 255.0f));
-			unsigned char blueValue = (unsigned char)((int)(lfx_color_primary.blue) * ((int)(lfx_color_primary.brightness) / 255.0f));
-
 			//Secondary Color
 			LFX_COLOR lfx_color_secondary;
 			lfx_color_secondary.brightness = (secondaryCol >> 24) & 0xFF;
@@ -615,21 +593,19 @@ extern "C" {
 			lfx_color_secondary.green = (secondaryCol >> 8) & 0xFF;
 			lfx_color_secondary.blue = secondaryCol & 0xFF;
 
-			unsigned char redValue_end = (unsigned char)((int)(lfx_color_secondary.red) * ((int)(lfx_color_secondary.brightness) / 255.0f));
-			unsigned char greenValue_end = (unsigned char)((int)(lfx_color_secondary.green) * ((int)(lfx_color_secondary.brightness) / 255.0f));
-			unsigned char blueValue_end = (unsigned char)((int)(lfx_color_secondary.blue) * ((int)(lfx_color_secondary.brightness) / 255.0f));
-
 			std::string contents = "";
 
 			contents += "\"command\": \"LFX_ActionColorEx\",";
 			contents += "\"command_data\": {";
 
-			contents += "\"red_start\": " + std::to_string((int)redValue) + ',';
-			contents += "\"green_start\": " + std::to_string((int)greenValue) + ',';
-			contents += "\"blue_start\": " + std::to_string((int)blueValue) + ',';
-			contents += "\"red_end\": " + std::to_string((int)redValue_end) + ',';
-			contents += "\"green_end\": " + std::to_string((int)greenValue_end) + ',';
-			contents += "\"blue_end\": " + std::to_string((int)blueValue_end) + ',';
+			contents += "\"red_start\": " + std::to_string((int)lfx_color_primary.red) + ',';
+			contents += "\"green_start\": " + std::to_string((int)lfx_color_primary.green) + ',';
+			contents += "\"blue_start\": " + std::to_string((int)lfx_color_primary.blue) + ',';
+			contents += "\"alpha_start\": " + std::to_string((int)lfx_color_primary.brightness) + ',';
+			contents += "\"red_end\": " + std::to_string((int)lfx_color_secondary.red) + ',';
+			contents += "\"green_end\": " + std::to_string((int)lfx_color_secondary.green) + ',';
+			contents += "\"blue_end\": " + std::to_string((int)lfx_color_secondary.blue) + ',';
+			contents += "\"alpha_end\": " + std::to_string((int)lfx_color_secondary.brightness) + ',';
 			contents += "\"duration\": " + std::to_string((int)action_timing) + ',';
 
 			switch (actionType) {

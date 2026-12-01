@@ -1,101 +1,71 @@
-name: Aurora CD
+name: Aurora Wrappers Release
 
 on:
   push:
-    branches: [ master ]
+    branches: [master]
+  workflow_call:
+    inputs:
+      prerelease:
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
-
-  build:
-
-    strategy:
-      matrix:
-        configuration: [ Release ]
-
-    runs-on: windows-2019  # For a list of available runner types, refer to
-    # https://help.github.com/en/actions/reference/workflow-syntax-for-github-actions#jobsjob_idruns-on
-
-    env:
-      Solution_Name: Project-Aurora/Project-Aurora.sln
+  release:
+    runs-on: windows-2025
 
     steps:
-      - name: Generate build number
-        id: buildnumber
-        uses: einaregilsson/build-number@v3
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
         with:
-          token: ${{secrets.github_token}}
+          persist-credentials: false
 
-      - uses: rishabhgupta/split-by@v1
-        id: split
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v3
         with:
-          string: ${{github.repository}}
-          split-by: '/'
+          msbuild-architecture: x64
 
-      - name: Checkout
-        uses: actions/checkout@v2
-        with:
-          fetch-depth: 0
-          submodules: true
-        
-        # Install the .NET Core workload
-      - name: Install .NET Core
-        uses: actions/setup-dotnet@v2
-        with:
-          dotnet-version: 6.0.x
-        
-        # Add  MSBuild to the PATH: https://github.com/microsoft/setup-msbuild
-      - name: Setup MSBuild.exe
-        uses: microsoft/setup-msbuild@v1.0.2
-        
-        # Restore the application to populate the obj folder with RuntimeIdentifiers
-      - name: Restore the application
-        run: dotnet restore $env:Solution_Name
-        env:
-          Configuration: ${{ matrix.configuration }}
-
-      - name: Restore msbuild
-        run: msbuild Project-Aurora/Project-Aurora-MSBuild.sln /t:Restore /p:Configuration=$env:Configuration
-        env:
-          Configuration: ${{ matrix.configuration }}
-
-      - name: Build msbuild
-        run: msbuild Project-Aurora/Project-Aurora-MSBuild.sln /p:Configuration=$env:Configuration /p:Platform=x64
-        env:
-          Configuration: ${{ matrix.configuration }}
-
-      - name: Build
-        run: dotnet build $env:Solution_Name --configuration $env:Configuration --no-restore
-        env:
-          APPVEYOR_BUILD_VERSION: v${{steps.buildnumber.outputs.build_number}}
-          OWNER: ${{ steps.split.outputs._0 }}
-          REPOSITORY: ${{ steps.split.outputs._1 }}
-          Configuration: ${{ matrix.configuration }}
-      
-      # Decode the base 64 encoded pfx and save the Signing_Certificate
-      #- name: Decode the pfx
-      #  run: |
-      #    $pfx_cert_byte = [System.Convert]::FromBase64String("${{ secrets.Base64_Encoded_Pfx }}")
-      #   $certificatePath = Join-Path -Path $env:Wap_Project_Directory -ChildPath GitHubActionsWorkflow.pfx
-      #   [IO.File]::WriteAllBytes("$certificatePath", $pfx_cert_byte)
-      
-      # Create the app package by building and packaging the Windows Application Packaging project
-      - name: Building the installer
+      - name: Build x86 and x64 wrappers
         run: |
-          "%programfiles(x86)%\Inno Setup 6\iscc.exe" /DEXTERNAL_VERSION=${{steps.buildnumber.outputs.build_number}} Installer\installer.iss
-        shell: cmd
+          foreach ($platform in 'x86', 'x64') {
+            msbuild Project-Aurora/Project-Aurora-MSBuild.sln /m /p:Configuration=Release /p:Platform=$platform /p:WindowsTargetPlatformVersion=10.0.26100.0
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+          }
 
-      - name: Archive Build
-        shell: pwsh
+      - name: Set release version
+        id: version
         run: |
-          Compress-Archive .\Build\Release\win10-x64\* Aurora-v${{steps.buildnumber.outputs.build_number}}.zip
+          # The commit timestamp and run ID keep the tag stable across reruns.
+          $commitTime = [long](git show -s --format=%ct HEAD)
+          $timestamp = [DateTimeOffset]::FromUnixTimeSeconds($commitTime).UtcDateTime.ToString('yyyy.MMdd.HH')
+          "tag=v$timestamp.$env:GITHUB_RUN_ID" >> $env:GITHUB_OUTPUT
 
-      - name: Release
-        uses: softprops/action-gh-release@v1
+      - name: Package wrapper DLLs
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $resources = 'Project-Aurora/Project-Aurora/Resources'
+          foreach ($architecture in 'Win32', 'Win64') {
+            $dlls = @(
+              "$resources/$architecture/Aurora-LightFXWrapper.dll"
+              "$resources/$architecture/Aurora-LogiLEDWrapper.dll"
+              "$resources/$architecture/Aurora-RazerLEDWrapper.dll"
+            )
+            Compress-Archive -LiteralPath $dlls -DestinationPath "Aurora-Wrappers-$env:RELEASE_TAG-$architecture.zip" -Force
+          }
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v3.0.5
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           draft: true
+          prerelease: ${{ inputs.prerelease || false }}
+          fail_on_unmatched_files: true
           files: |
-            Aurora-setup-v${{steps.buildnumber.outputs.build_number}}.exe
-            Aurora-v${{steps.buildnumber.outputs.build_number}}.zip
-          tag_name: v${{steps.buildnumber.outputs.build_number}}
-          allow_override: true
+            Aurora-Wrappers-${{ steps.version.outputs.tag }}-Win32.zip
+            Aurora-Wrappers-${{ steps.version.outputs.tag }}-Win64.zip

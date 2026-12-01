@@ -741,7 +741,7 @@ bool WriteToPipe(const std::string command_cargo)
 	DWORD cbBytes;
 
 	const char* c_contents = contents.c_str();
-	int c_cotents_len = strlen(c_contents);
+	size_t c_cotents_len = strlen(c_contents);
 
 	BOOL bResult = WriteFile(
 		hPipe,                // handle to pipe 
@@ -1291,7 +1291,7 @@ bool LogiLedInitWithName(const char name[])
 		std::string filepath = pBuf;
 
 		int fn_beginning = 0;
-		for (int chr_pos = strlen(pBuf) - 1; chr_pos > -1; chr_pos--)
+		for (size_t chr_pos = strlen(pBuf) - 1; chr_pos > -1; chr_pos--)
 		{
 			if (pBuf[chr_pos] == '\\')
 			{
@@ -1333,7 +1333,7 @@ bool LogiLedInit()
 		std::string filepath = pBuf;
 
 		int fn_beginning = 0;
-		for (int chr_pos = strlen(pBuf) - 1; chr_pos > -1; chr_pos--)
+		for (size_t chr_pos = strlen(pBuf) - 1; chr_pos > -1; chr_pos--)
 		{
 			if (pBuf[chr_pos] == '\\')
 			{
