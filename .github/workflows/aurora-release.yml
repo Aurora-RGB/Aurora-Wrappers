@@ -8,18 +8,36 @@ on:
       prerelease:
         type: boolean
         default: false
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: true
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: windows-2025
+    outputs:
+      artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      - name: Derive version from commit time (UTC)
+        id: version
+        run: |
+          $timestamp = git show -s --format=%ct HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $utc = [DateTimeOffset]::FromUnixTimeSeconds([long]$timestamp)
+          # SemVer numeric components cannot have leading zeros.
+          $date = $utc.Month * 100 + $utc.Day
+          $time = $utc.Hour * 100 + $utc.Minute
+          "version=$($utc.Year).$date.$time" >> $env:GITHUB_OUTPUT
 
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v3
@@ -35,36 +53,96 @@ jobs:
             }
           }
 
-      - name: Set release version
-        id: version
+      - name: Stage wrappers for SignPath
         run: |
-          # The commit timestamp and run ID keep the tag stable across reruns.
-          $commitTime = [long](git show -s --format=%ct HEAD)
-          $timestamp = [DateTimeOffset]::FromUnixTimeSeconds($commitTime).UtcDateTime.ToString('yyyy.MMdd.HH')
-          "tag=v$timestamp.$env:GITHUB_RUN_ID" >> $env:GITHUB_OUTPUT
+          foreach ($bits in 32, 64) {
+            $source = "Project-Aurora/Project-Aurora/Resources/Win$bits"
+            $stage = "unsigned/x$bits"
+            New-Item -ItemType Directory -Path $stage | Out-Null
+            Copy-Item "$source/Aurora-LightFXWrapper.dll" $stage
+            Copy-Item "$source/Aurora-LogiLEDWrapper.dll" $stage
+            Copy-Item "$source/Aurora-RazerLEDWrapper.dll" $stage
+          }
 
-      - name: Package wrapper DLLs
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+      - name: Upload one SignPath ZIP with x32 and x64 at the root
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-wrappers
+          path: unsigned/
+          archive: true
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    needs: build
+    runs-on: windows-2025
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Sign wrappers
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJ_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: wrappers
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Upload signed wrappers
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-wrappers
+          path: signed/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [build, sign]
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: v${{ needs.build.outputs.version }}${{ inputs.prerelease && '-dev' || '' }}
+    steps:
+      - name: Download signed wrappers
+        uses: actions/download-artifact@v8
+        with:
+          name: signed-wrappers
+          path: signed
+
+      - name: Verify and package signed DLLs
         run: |
-          $resources = 'Project-Aurora/Project-Aurora/Resources'
-          foreach ($architecture in 'Win32', 'Win64') {
+          foreach ($bits in 32, 64) {
+            $source = "signed/x$bits"
             $dlls = @(
-              "$resources/$architecture/Aurora-LightFXWrapper.dll"
-              "$resources/$architecture/Aurora-LogiLEDWrapper.dll"
-              "$resources/$architecture/Aurora-RazerLEDWrapper.dll"
+              "$source/Aurora-LightFXWrapper.dll"
+              "$source/Aurora-LogiLEDWrapper.dll"
+              "$source/Aurora-RazerLEDWrapper.dll"
             )
-            Compress-Archive -LiteralPath $dlls -DestinationPath "Aurora-Wrappers-$env:RELEASE_TAG-$architecture.zip" -Force
+            foreach ($dll in $dlls) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $dll
+              if ($signature.Status -ne 'Valid') {
+                throw "Invalid signature on $dll ($($signature.StatusMessage))"
+              }
+            }
+            Compress-Archive -LiteralPath $dlls -DestinationPath "Aurora-Wrappers-$env:RELEASE_TAG-Win$bits.zip"
           }
 
       - name: Create draft release
         uses: softprops/action-gh-release@v3.0.5
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
+          body: |
+            All Win32 and Win64 wrapper DLLs are digitally signed using [SignPath](https://signpath.io/).
           draft: true
           prerelease: ${{ inputs.prerelease || false }}
           fail_on_unmatched_files: true
           files: |
-            Aurora-Wrappers-${{ steps.version.outputs.tag }}-Win32.zip
-            Aurora-Wrappers-${{ steps.version.outputs.tag }}-Win64.zip
+            Aurora-Wrappers-${{ env.RELEASE_TAG }}-Win32.zip
+            Aurora-Wrappers-${{ env.RELEASE_TAG }}-Win64.zip
