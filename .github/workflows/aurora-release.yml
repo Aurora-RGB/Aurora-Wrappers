@@ -84,14 +84,14 @@ jobs:
       - name: Sign wrappers
         uses: signpath/github-action-submit-signing-request@v2
         with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJ_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
-          artifact-configuration-slug: wrappers
-          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORG_ID }}'
+          project-slug: '${{ vars.SIGNPATH_PROJ_SLUG }}'
+          signing-policy-slug: '${{ vars.SIGNPATH_POLICY_SLUG }}'
+          artifact-configuration-slug: 'wrappers'
+          github-artifact-id: '${{ needs.build.outputs.artifact-id }}'
           wait-for-completion: true
-          output-artifact-directory: signed
+          output-artifact-directory: './signed'
 
       - name: Upload signed wrappers
         uses: actions/upload-artifact@v7
